@@ -1,0 +1,2257 @@
+<!DOCTYPE html>
+<html lang="tr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Rota Kronometresi — Harita & 50m Geofence Takibi</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Leaflet.js Harita Kütüphanesi (OpenStreetMap) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@600;700;800&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            oled: '#000000',
+            surface: '#0d0f12',
+            surfaceLight: '#161a20',
+            borderDark: '#232933',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    * {
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    input, textarea, select {
+      user-select: text;
+    }
+    body {
+      background-color: #000000;
+      color: #f8fafc;
+      overscroll-behavior-y: contain;
+    }
+    .mega-btn {
+      transition: transform 0.08s cubic-bezier(0.2, 0.8, 0.2, 1), filter 0.15s ease;
+    }
+    .mega-btn:active {
+      transform: scale(0.975);
+      filter: brightness(1.1);
+    }
+    /* Harita özel marker stilleri */
+    .custom-cp-pin {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 9999px;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 800;
+      font-size: 13px;
+      color: #ffffff;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
+      border: 2.5px solid #ffffff;
+    }
+    .leaflet-control-attribution {
+      font-size: 9px !important;
+      background: rgba(13, 15, 18, 0.8) !important;
+      color: #94a3b8 !important;
+    }
+    .leaflet-control-attribution a {
+      color: #38bdf8 !important;
+    }
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #000000;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #272e3a;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="bg-oled text-slate-100 min-h-[100dvh] flex flex-col font-sans antialiased">
+
+  <!-- ÜST BİLDİRİM (TOAST) -->
+  <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[1100] pointer-events-none w-[92%] max-w-md flex flex-col gap-2"></div>
+
+  <!-- ÖZEL ONAY MODALI (confirm() yerine) -->
+  <div id="confirm-modal" class="fixed inset-0 z-[1100] hidden bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-surface border border-borderDark rounded-3xl w-full max-w-sm p-6 shadow-2xl">
+      <h3 id="confirm-title" class="text-xl font-bold text-white mb-2">Emin misiniz?</h3>
+      <p id="confirm-message" class="text-slate-300 text-sm mb-6 leading-relaxed"></p>
+      <div class="grid grid-cols-2 gap-3">
+        <button id="confirm-cancel" class="py-3.5 px-4 rounded-2xl bg-surfaceLight hover:bg-slate-800 text-slate-200 font-semibold text-base transition">Vazgeç</button>
+        <button id="confirm-ok" class="py-3.5 px-4 rounded-2xl bg-red-600 hover:bg-red-500 text-white font-bold text-base transition">Onayla</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- HARİTA SEÇİCİ MODALI (LEAFLET + OPENSTREETMAP) -->
+  <div id="map-picker-modal" class="fixed inset-0 z-[1000] hidden bg-oled flex flex-col">
+    <!-- Harita Üst Başlık & Kontroller -->
+    <div class="bg-surface border-b border-borderDark px-3.5 py-3 flex items-center justify-between gap-2 shrink-0">
+      <div class="min-w-0">
+        <span class="text-[10px] font-extrabold uppercase tracking-widest text-sky-400 block">HARİTADAN KONUM & YARIÇAP SEÇ</span>
+        <h3 id="map-modal-title" class="text-base font-black text-white truncate">1. Nokta</h3>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button onclick="centerMapOnUserLocation()" class="px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>Konumuma Git</span>
+        </button>
+        <button onclick="closeMapPicker()" class="p-2 rounded-xl bg-surfaceLight border border-borderDark text-slate-300 hover:text-white">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Etkileşimli Harita Alanı -->
+    <div class="relative flex-1 w-full bg-slate-900">
+      <div id="leaflet-map-container" class="w-full h-full z-10"></div>
+
+      <!-- Harita Üstü İpucu Etiketi -->
+      <div class="absolute top-3 left-1/2 -translate-x-1/2 z-[500] pointer-events-none bg-oled/90 border border-borderDark backdrop-blur-md px-3.5 py-1.5 rounded-full text-[11px] font-bold text-slate-200 shadow-lg whitespace-nowrap">
+        Haritaya dokunun veya mavi pini sürükleyin
+      </div>
+    </div>
+
+    <!-- Harita Alt Kontrol Paneli (Daire Yarıçapı + Kaydet) -->
+    <div class="bg-surface border-t border-borderDark p-4 shrink-0 flex flex-col gap-3">
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex-1">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-xs font-extrabold text-slate-300">Algılama Dairesi Yarıçapı</span>
+            <span id="map-radius-display" class="font-mono text-sm font-black text-sky-400 bg-sky-500/15 px-2.5 py-0.5 rounded-lg border border-sky-500/30">50 m</span>
+          </div>
+          <input id="map-radius-slider" type="range" min="30" max="200" step="5" value="50" oninput="onMapRadiusSliderChange(this.value)" class="w-full accent-sky-500 cursor-pointer" />
+          <div class="flex justify-between text-[10px] text-slate-500 font-mono mt-0.5">
+            <span>30m</span>
+            <span class="text-sky-400 font-bold">50m (Varsayılan)</span>
+            <span>120m</span>
+            <span>200m</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between gap-2 pt-1 border-t border-borderDark/70">
+        <div id="map-coords-preview" class="font-mono text-[11px] text-slate-400 truncate">
+          Konum seçilmedi
+        </div>
+        <button onclick="saveMapPickerSelection()" class="px-5 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-black font-black text-sm shrink-0 active:scale-95 transition shadow-lg">
+          Konumu Kaydet
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ÜST HEADER & NAVİGASYON -->
+  <header class="bg-oled border-b border-borderDark px-3 pt-2.5 pb-2 sticky top-0 z-30">
+    <div class="max-w-xl mx-auto flex items-center justify-between gap-2 mb-2">
+      <div class="flex items-center gap-2">
+        <div class="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-400">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <circle cx="12" cy="13" r="8" />
+            <path stroke-linecap="round" d="M12 9v4l2.5 2.5M9 2h6M12 2v3" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base font-extrabold tracking-tight text-white leading-none">Rota Kronometresi</h1>
+          <div class="flex items-center gap-2 mt-1 flex-wrap">
+            <span id="wakelock-badge" class="text-[11px] font-medium text-slate-400 flex items-center gap-1">
+              <span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span> Ekran: Beklemede
+            </span>
+            <span id="gps-status-badge" class="text-[11px] font-medium text-slate-400 flex items-center gap-1">
+              <span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span> GPS: Kapalı
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sesli Bildirim Anahtarı & Test -->
+      <div class="flex items-center gap-1.5">
+        <button onclick="testVoice()" title="Sesi Test Et" class="p-2.5 rounded-xl bg-surfaceLight border border-borderDark text-slate-300 hover:text-white active:scale-95 transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          </svg>
+        </button>
+        <button id="voice-toggle-btn" onclick="toggleVoice()" class="flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition active:scale-95">
+          <span id="voice-icon"></span>
+          <span id="voice-label">Ses: AÇIK</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Sekmeler -->
+    <nav id="main-nav" class="max-w-xl mx-auto grid grid-cols-3 gap-1.5 bg-surface p-1 rounded-2xl border border-borderDark">
+      <button data-tab="drive" onclick="switchTab('drive')" class="nav-tab py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+        <span>Sürüş</span>
+      </button>
+      <button data-tab="routes" onclick="switchTab('routes')" class="nav-tab py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"/></svg>
+        <span>Rotalar</span>
+      </button>
+      <button data-tab="history" onclick="switchTab('history')" class="nav-tab py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+        <span>Geçmiş</span>
+      </button>
+    </nav>
+  </header>
+
+  <!-- ANA İÇERİK ALANI -->
+  <main class="flex-1 flex flex-col max-w-xl w-full mx-auto px-3 py-2.5">
+
+    <!-- ==================== SEKME 1: SÜRÜŞ (DEVASA KRONOMETRE) ==================== -->
+    <section id="tab-drive" class="flex-1 flex flex-col justify-between gap-2.5">
+
+      <!-- Üst Kontroller: Rota Seçici & Etiket (Sürüş başlamadıysa aktif) -->
+      <div id="pre-drive-controls" class="bg-surface border border-borderDark rounded-2xl p-3 flex flex-col gap-2.5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Aktif Rota</label>
+            <select id="drive-route-select" onchange="onSelectDriveRoute(this.value)" class="w-full bg-oled border border-borderDark rounded-xl px-3 py-2.5 text-sm font-bold text-white focus:outline-none focus:border-amber-500">
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Yolculuk Notu / Etiket</label>
+            <input id="drive-tag-input" type="text" placeholder="Örn: Normal, Yağmurlu..." class="w-full bg-oled border border-borderDark rounded-xl px-3 py-2 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-amber-500" />
+          </div>
+        </div>
+        <!-- GPS Otomatik Tetikleme & Hızlı Etiketler -->
+        <div class="flex items-center justify-between gap-2 pt-1 border-t border-borderDark/60 flex-wrap">
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" onclick="setQuickTag('Normal')" class="px-2.5 py-1 rounded-lg bg-surfaceLight hover:bg-slate-800 text-xs font-medium text-slate-300 border border-borderDark">Normal</button>
+            <button type="button" onclick="setQuickTag('Yoğun Trafik')" class="px-2.5 py-1 rounded-lg bg-surfaceLight hover:bg-slate-800 text-xs font-medium text-amber-300 border border-borderDark">Yoğun Trafik</button>
+            <button type="button" onclick="setQuickTag('Yağmurlu')" class="px-2.5 py-1 rounded-lg bg-surfaceLight hover:bg-slate-800 text-xs font-medium text-sky-300 border border-borderDark">Yağmurlu</button>
+          </div>
+          <button type="button" id="gps-mode-toggle-btn" onclick="toggleGpsMode()" class="px-3 py-1.5 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 transition active:scale-95">
+            <span id="gps-mode-label">GPS Oto-Geçiş: AÇIK</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Aktif Yolculuk Üst Bilgi Çubuğu (Sadece sürüşte görünür) -->
+      <div id="active-drive-banner" class="hidden bg-surface border border-amber-500/40 rounded-2xl px-3.5 py-2 flex items-center justify-between">
+        <div class="truncate pr-2">
+          <span class="text-[11px] font-bold uppercase tracking-wider text-amber-400 block">AKTİF ROTA</span>
+          <span id="active-route-title" class="text-sm font-extrabold text-white truncate block">İşe Gidiş</span>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <span id="active-progress-pill" class="px-2.5 py-1 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 font-mono text-xs font-bold">0 / 4</span>
+        </div>
+      </div>
+
+      <!-- SAYAÇLAR ALANI (Yüksek Kontrastlı Büyük Tipografi + 50m Daire Mesafe HUD) -->
+      <div class="bg-surface border border-borderDark rounded-3xl p-4 flex flex-col items-center justify-center text-center relative overflow-hidden">
+        <!-- Toplam Süre -->
+        <span class="text-[11px] font-extrabold uppercase tracking-[0.2em] text-slate-400">TOPLAM SÜRE</span>
+        <div id="total-timer-display" class="font-mono text-5xl sm:text-6xl font-extrabold tracking-tight text-white my-1 tabular-nums">
+          00:00<span class="text-2xl sm:text-3xl text-slate-500">.0</span>
+        </div>
+
+        <!-- Segment (Son Noktadan Beri) Süresi -->
+        <div class="w-full max-w-xs border-t border-borderDark/80 pt-2 mt-1 flex items-center justify-between px-2">
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Bölüm (Segment):</span>
+          <span id="segment-timer-display" class="font-mono text-2xl font-extrabold text-amber-400 tabular-nums">00:00</span>
+        </div>
+
+        <!-- Sıradaki Hedef Checkpoint & Canlı 50m Daire Mesafe Göstergesi -->
+        <div id="next-checkpoint-box" class="w-full mt-2.5 bg-oled border border-borderDark rounded-2xl py-2.5 px-3">
+          <div class="flex items-center justify-between text-[11px] font-extrabold uppercase tracking-widest">
+            <span class="text-sky-400">SIRADAKİ NOKTA</span>
+            <span id="next-cp-gps-badge" class="font-mono text-emerald-400">Oto-Tetik: ≤50m</span>
+          </div>
+          <div id="next-checkpoint-name" class="text-xl sm:text-2xl font-black text-white truncate mt-0.5">—</div>
+
+          <!-- Daire Sınırına Kalan Mesafe & Yaklaşım Çubuğu -->
+          <div id="gps-proximity-container" class="mt-1.5">
+            <div class="flex items-center justify-between text-xs font-mono mb-1">
+              <span class="text-slate-400">Daire Sınırına Kalan:</span>
+              <span id="gps-distance-text" class="font-extrabold text-amber-300">— m</span>
+            </div>
+            <div class="w-full h-2 bg-surfaceLight rounded-full overflow-hidden border border-borderDark">
+              <div id="gps-proximity-bar" class="h-full bg-gradient-to-r from-sky-500 to-emerald-400 transition-all duration-300" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div id="next-checkpoint-avg" class="text-xs text-slate-400 mt-1.5 font-medium">Hedef ortalaması: İlk kayıt bekleniyor</div>
+        </div>
+      </div>
+
+      <!-- CANLI GEÇİLEN NOKTALAR MİNİ ÖZETİ -->
+      <div id="live-splits-container" class="bg-surface border border-borderDark rounded-2xl px-3 py-2 max-h-24 overflow-y-auto">
+        <div id="live-splits-list" class="divide-y divide-borderDark/60 text-xs">
+          <div class="py-3 text-center text-slate-500">Yolculuk başladığında bölüm süreleri burada akacak.</div>
+        </div>
+      </div>
+
+      <!-- DEVASA DOKUNMATİK BUTON ALANI (EKRANIN ALT YARISI) -->
+      <div class="flex-1 flex flex-col gap-2 min-h-[195px]">
+        <button id="mega-action-btn" onclick="handleMegaAction()" class="mega-btn flex-1 w-full rounded-3xl bg-emerald-600 hover:bg-emerald-500 border-2 border-emerald-400/60 shadow-[0_0_40px_rgba(16,185,129,0.2)] flex flex-col items-center justify-center p-4 text-center cursor-pointer">
+          <span id="mega-btn-badge" class="px-3 py-1 rounded-full bg-black/30 text-white/90 text-xs font-extrabold uppercase tracking-widest mb-2">
+            HAZIR • BAŞLANGIÇ
+          </span>
+          <span id="mega-btn-title" class="text-3xl sm:text-4xl font-black tracking-tight text-white uppercase leading-tight">
+            YOLCULUĞU BAŞLAT
+          </span>
+          <span id="mega-btn-subtitle" class="text-sm sm:text-base font-semibold text-white/85 mt-1.5 max-w-sm truncate">
+            İlk hedef: Ana Cadde Çıkışı
+          </span>
+        </button>
+
+        <!-- Alt Yardımcı Butonlar (Geri Al / Konumu Öğren / İptal Et) -->
+        <div id="active-secondary-controls" class="hidden grid grid-cols-3 gap-2">
+          <button id="undo-split-btn" onclick="undoLastCheckpoint()" class="py-3 px-2 rounded-2xl bg-surfaceLight hover:bg-slate-800 border border-borderDark text-amber-300 font-bold text-xs flex items-center justify-center gap-1 active:scale-95 transition">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6"/></svg>
+            <span>Geri Al</span>
+          </button>
+          <button onclick="learnCurrentGpsForNextCheckpoint()" class="py-3 px-2 rounded-2xl bg-surfaceLight hover:bg-sky-950/50 border border-borderDark text-sky-300 font-bold text-xs flex items-center justify-center gap-1 active:scale-95 transition" title="Mevcut GPS konumunu sıradaki noktaya kaydet">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+            <span>Konumu Öğren</span>
+          </button>
+          <button onclick="confirmCancelDrive()" class="py-3 px-2 rounded-2xl bg-surfaceLight hover:bg-red-950/50 border border-borderDark text-red-400 font-bold text-xs flex items-center justify-center gap-1 active:scale-95 transition">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+            <span>İptal Et</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SEKME 2: ROTALAR & HARİTA SEÇİMİ ==================== -->
+    <section id="tab-routes" class="hidden flex-1 flex flex-col gap-3 pb-6">
+      <!-- Varsayılan GPS Algılama Yarıçapı Ayarı -->
+      <div class="bg-surface border border-borderDark rounded-2xl p-4">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-sm font-extrabold text-white flex items-center gap-2">
+            <span class="w-2 h-4 rounded-full bg-sky-500"></span>
+            Varsayılan Daire Yarıçapı
+          </h2>
+          <span id="radius-value-badge" class="font-mono text-sm font-extrabold text-sky-400 bg-sky-500/15 px-2.5 py-0.5 rounded-lg border border-sky-500/30">50 m</span>
+        </div>
+        <input id="gps-radius-slider" type="range" min="30" max="200" step="5" value="50" oninput="updateGlobalGpsRadius(this.value)" class="w-full accent-sky-500 cursor-pointer" />
+        <div class="flex justify-between text-[11px] text-slate-500 font-mono mt-1">
+          <span>30m (Dar)</span>
+          <span class="text-sky-400 font-bold">50m (Önerilen)</span>
+          <span>200m (Geniş)</span>
+        </div>
+      </div>
+
+      <!-- Yeni Rota Oluşturma Kartı -->
+      <div class="bg-surface border border-borderDark rounded-2xl p-4">
+        <h2 class="text-base font-extrabold text-white mb-2.5 flex items-center gap-2">
+          <span class="w-2 h-5 rounded-full bg-amber-500"></span>
+          Yeni Rota Ekle
+        </h2>
+        <div class="flex gap-2">
+          <input id="new-route-name" type="text" placeholder="Örn: Sabah İşe Gidiş (Alternatif)" class="flex-1 bg-oled border border-borderDark rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500" />
+          <button onclick="createNewRoute()" class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-extrabold text-sm shrink-0 active:scale-95 transition">
+            + Oluştur
+          </button>
+        </div>
+      </div>
+
+      <!-- Mevcut Rotalar Listesi -->
+      <div id="routes-list-container" class="flex flex-col gap-3"></div>
+    </section>
+
+    <!-- ==================== SEKME 3: GEÇMİŞ & SEGMENT KIYASLAMA ==================== -->
+    <section id="tab-history" class="hidden flex-1 flex flex-col gap-3 pb-6">
+      
+      <!-- Rota Filtresi ve Dışa Aktarma -->
+      <div class="bg-surface border border-borderDark rounded-2xl p-3.5 flex flex-col gap-3">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex-1">
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Analiz Edilecek Rota</label>
+            <select id="history-route-filter" onchange="renderHistoryView()" class="w-full bg-oled border border-borderDark rounded-xl px-3 py-2.5 text-sm font-bold text-white focus:outline-none focus:border-amber-500">
+            </select>
+          </div>
+        </div>
+
+        <!-- Veri Yedekleme / Dışa Aktarma Butonları -->
+        <div class="grid grid-cols-3 gap-2 pt-1 border-t border-borderDark/80">
+          <button onclick="exportCSV()" class="py-2.5 px-2 rounded-xl bg-surfaceLight hover:bg-slate-800 border border-borderDark text-emerald-400 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+            <span>CSV İndir</span>
+          </button>
+          <button onclick="exportJSON()" class="py-2.5 px-2 rounded-xl bg-surfaceLight hover:bg-slate-800 border border-borderDark text-sky-400 font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"/></svg>
+            <span>JSON Yedek</span>
+          </button>
+          <label class="py-2.5 px-2 rounded-xl bg-surfaceLight hover:bg-slate-800 border border-borderDark text-amber-400 font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+            <span>Yedek Yükle</span>
+            <input type="file" accept=".json" onchange="importJSON(event)" class="hidden" />
+          </label>
+        </div>
+      </div>
+
+      <!-- Özet İstatistik Kartları (En İyi / Ortalama / Son) -->
+      <div id="history-summary-cards" class="grid grid-cols-3 gap-2"></div>
+
+      <!-- Segment Bazlı Ortalama vs Son Yolculuk Kıyaslama Tablosu -->
+      <div id="segment-comparison-card" class="bg-surface border border-borderDark rounded-2xl p-3.5">
+        <div class="flex items-center justify-between mb-2.5">
+          <h3 class="text-sm font-extrabold text-white">Bölüm (Segment) Kıyaslaması</h3>
+          <span class="text-[11px] text-slate-400">Son Sürüş vs Ortalama</span>
+        </div>
+        <div id="segment-comparison-body" class="overflow-x-auto"></div>
+      </div>
+
+      <!-- Geçmiş Yolculuklar Listesi -->
+      <div class="bg-surface border border-borderDark rounded-2xl p-3.5">
+        <h3 class="text-sm font-extrabold text-white mb-2.5">Kayıtlı Yolculuklar</h3>
+        <div id="history-trips-list" class="flex flex-col gap-2.5"></div>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    /* ==========================================================================
+       1. DURUM YÖNETİMİ VE VARSAYILAN VERİLER
+       ========================================================================== */
+    const STORAGE_KEYS = {
+      ROUTES: 'rk_routes_v3',
+      HISTORY: 'rk_history_v1',
+      SETTINGS: 'rk_settings_v3',
+      ACTIVE_SESSION: 'rk_active_session_v3'
+    };
+
+    // Varsayılan harita merkezi: Eskişehir
+    const DEFAULT_MAP_CENTER = [39.7767, 30.5206];
+
+    // Checkpoint yapısı: { name: string, lat: number|null, lng: number|null, radius: number }
+    const DEFAULT_ROUTES = [
+      {
+        id: 'route_to_work',
+        name: 'İşe Gidiş',
+        checkpoints: [
+          { name: 'Ana Cadde Çıkışı', lat: null, lng: null, radius: 50 },
+          { name: 'Çevre Yolu Katılım', lat: null, lng: null, radius: 50 },
+          { name: 'Organize Kavşağı', lat: null, lng: null, radius: 50 },
+          { name: 'İş Yeri Otopark (Varış)', lat: null, lng: null, radius: 50 }
+        ]
+      },
+      {
+        id: 'route_to_home',
+        name: 'Eve Dönüş',
+        checkpoints: [
+          { name: 'Sanayi Çıkışı', lat: null, lng: null, radius: 50 },
+          { name: 'Stadyum Kavşağı', lat: null, lng: null, radius: 50 },
+          { name: 'Çevre Yolu Ayrımı', lat: null, lng: null, radius: 50 },
+          { name: 'Ev (Varış)', lat: null, lng: null, radius: 50 }
+        ]
+      }
+    ];
+
+    let appState = {
+      routes: [],
+      history: [],
+      settings: {
+        voiceEnabled: true,
+        gpsEnabled: true,
+        defaultRadiusMeters: 50,
+        selectedRouteId: 'route_to_work'
+      },
+      session: {
+        isActive: false,
+        routeId: null,
+        routeName: '',
+        checkpoints: [],         // Array of { name, lat, lng, radius }
+        tag: '',
+        startTime: null,
+        lastSplitTime: null,
+        lastTriggerTimestamp: 0,
+        initialDistanceToNext: null,
+        splits: []               // { index, name, segmentMs, totalMs, timestamp, triggerType, skipped }
+      },
+      gps: {
+        watchId: null,
+        prevLat: null,           // Vektör kesişimi için bir önceki GPS noktası (P1)
+        prevLng: null,
+        currentLat: null,        // Şimdiki GPS noktası (P2)
+        currentLng: null,
+        accuracy: null,
+        distanceToNext: null,
+        error: null
+      },
+      mapPicker: {
+        mapInstance: null,
+        routeId: null,
+        cpIndex: null,
+        selectedLat: null,
+        selectedLng: null,
+        selectedRadius: 50,
+        activeMarker: null,
+        activeCircle: null,
+        contextLayers: []
+      },
+      currentTab: 'drive',
+      timerInterval: null,
+      wakeLock: null
+    };
+
+    function normalizeRoutes(rawRoutes) {
+      return rawRoutes.map(r => ({
+        ...r,
+        checkpoints: (r.checkpoints || []).map(cp => {
+          if (typeof cp === 'string') {
+            return { name: cp, lat: null, lng: null, radius: 50 };
+          }
+          return {
+            name: cp.name || 'Nokta',
+            lat: typeof cp.lat === 'number' ? cp.lat : null,
+            lng: typeof cp.lng === 'number' ? cp.lng : null,
+            radius: typeof cp.radius === 'number' ? cp.radius : 50
+          };
+        })
+      }));
+    }
+
+    /* ==========================================================================
+       2. BAŞLATMA VE LOCALSTORAGE SENKRONİZASYONU
+       ========================================================================== */
+    function initApp() {
+      try {
+        const savedRoutes = localStorage.getItem(STORAGE_KEYS.ROUTES) || localStorage.getItem('rk_routes_v2') || localStorage.getItem('rk_routes_v1');
+        appState.routes = savedRoutes ? normalizeRoutes(JSON.parse(savedRoutes)) : JSON.parse(JSON.stringify(DEFAULT_ROUTES));
+        if (!Array.isArray(appState.routes) || appState.routes.length === 0) {
+          appState.routes = JSON.parse(JSON.stringify(DEFAULT_ROUTES));
+        }
+
+        const savedHistory = localStorage.getItem(STORAGE_KEYS.HISTORY);
+        appState.history = savedHistory ? JSON.parse(savedHistory) : [];
+
+        const savedSettings = localStorage.getItem(STORAGE_KEYS.SETTINGS) || localStorage.getItem('rk_settings_v2');
+        if (savedSettings) {
+          const parsedSet = JSON.parse(savedSettings);
+          appState.settings = {
+            ...appState.settings,
+            ...parsedSet,
+            defaultRadiusMeters: parsedSet.defaultRadiusMeters || parsedSet.triggerRadiusMeters || 50
+          };
+        }
+
+        const savedSession = localStorage.getItem(STORAGE_KEYS.ACTIVE_SESSION);
+        if (savedSession) {
+          const parsedSession = JSON.parse(savedSession);
+          if (parsedSession && parsedSession.isActive && parsedSession.startTime) {
+            appState.session = parsedSession;
+          }
+        }
+      } catch (err) {
+        console.error('Veri yükleme hatası:', err);
+        appState.routes = JSON.parse(JSON.stringify(DEFAULT_ROUTES));
+      }
+
+      saveAllData();
+      updateVoiceUI();
+      updateGpsModeUI();
+      document.getElementById('gps-radius-slider').value = appState.settings.defaultRadiusMeters;
+      document.getElementById('radius-value-badge').textContent = `${appState.settings.defaultRadiusMeters} m`;
+
+      populateRouteSelectors();
+      switchTab('drive');
+
+      if (appState.session.isActive) {
+        resumeActiveDriveUI();
+        showToast('Yarım kalan aktif yolculuk geri yüklendi.', 'info');
+      } else {
+        updateIdleDrivePreview();
+      }
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && appState.session.isActive) {
+          requestWakeLock();
+          if (appState.settings.gpsEnabled && appState.gps.watchId === null) {
+            startGpsTracking();
+          }
+        }
+      });
+    }
+
+    function saveAllData() {
+      try {
+        localStorage.setItem(STORAGE_KEYS.ROUTES, JSON.stringify(appState.routes));
+        localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(appState.history));
+        localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(appState.settings));
+        if (appState.session.isActive) {
+          localStorage.setItem(STORAGE_KEYS.ACTIVE_SESSION, JSON.stringify(appState.session));
+        } else {
+          localStorage.removeItem(STORAGE_KEYS.ACTIVE_SESSION);
+        }
+      } catch (e) {
+        console.error('Kayıt hatası:', e);
+      }
+    }
+
+    /* ==========================================================================
+       3. ETKİLEŞİMLİ HARİTA SEÇİCİ (LEAFLET + OPENSTREETMAP)
+       ========================================================================== */
+    function openMapPicker(routeId, cpIndex) {
+      const route = appState.routes.find(r => r.id === routeId);
+      if (!route || !route.checkpoints[cpIndex]) return;
+
+      const cp = route.checkpoints[cpIndex];
+      const mp = appState.mapPicker;
+      mp.routeId = routeId;
+      mp.cpIndex = cpIndex;
+      mp.selectedLat = cp.lat;
+      mp.selectedLng = cp.lng;
+      mp.selectedRadius = cp.radius || appState.settings.defaultRadiusMeters || 50;
+
+      document.getElementById('map-modal-title').textContent = `${cpIndex + 1}. ${cp.name}`;
+      document.getElementById('map-radius-slider').value = mp.selectedRadius;
+      document.getElementById('map-radius-display').textContent = `${mp.selectedRadius} m`;
+      updateMapCoordsPreviewText();
+
+      const modal = document.getElementById('map-picker-modal');
+      modal.classList.remove('hidden');
+
+      setTimeout(() => {
+        if (!mp.mapInstance) {
+          mp.mapInstance = L.map('leaflet-map-container', {
+            zoomControl: true,
+            attributionControl: true
+          }).setView(DEFAULT_MAP_CENTER, 14);
+
+          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '&copy; OpenStreetMap'
+          }).addTo(mp.mapInstance);
+
+          mp.mapInstance.on('click', (e) => {
+            setMapPickerPosition(e.latlng.lat, e.latlng.lng, false);
+          });
+        }
+
+        mp.mapInstance.invalidateSize();
+        renderRouteContextOnMap(route, cpIndex);
+
+        if (mp.selectedLat !== null && mp.selectedLng !== null) {
+          setMapPickerPosition(mp.selectedLat, mp.selectedLng, true);
+        } else {
+          // Eğer rotadaki başka bir noktada koordinat varsa ona yakın aç, yoksa GPS/Eskişehir
+          const otherWithCoords = route.checkpoints.find(c => c.lat !== null && c.lng !== null);
+          if (otherWithCoords) {
+            mp.mapInstance.setView([otherWithCoords.lat, otherWithCoords.lng], 15);
+            clearActiveMapPin();
+          } else {
+            clearActiveMapPin();
+            centerMapOnUserLocation(true);
+          }
+        }
+      }, 60);
+    }
+
+    function renderRouteContextOnMap(route, activeIdx) {
+      const mp = appState.mapPicker;
+      mp.contextLayers.forEach(layer => mp.mapInstance.removeLayer(layer));
+      mp.contextLayers = [];
+
+      const polylinePoints = [];
+
+      route.checkpoints.forEach((cp, idx) => {
+        if (cp.lat === null || cp.lng === null) return;
+        polylinePoints.push([cp.lat, cp.lng]);
+
+        if (idx === activeIdx) return; // Aktif nokta sürüklenebilir özel pin olarak çizilecek
+
+        const pinIcon = L.divIcon({
+          className: '',
+          html: `<div class="custom-cp-pin" style="width:26px;height:26px;background:#334155;">${idx + 1}</div>`,
+          iconSize: [26, 26],
+          iconAnchor: [13, 13]
+        });
+
+        const marker = L.marker([cp.lat, cp.lng], { icon: pinIcon, interactive: false }).addTo(mp.mapInstance);
+        const circle = L.circle([cp.lat, cp.lng], {
+          radius: cp.radius || 50,
+          color: '#64748b',
+          weight: 1.5,
+          fillColor: '#64748b',
+          fillOpacity: 0.12,
+          interactive: false
+        }).addTo(mp.mapInstance);
+
+        mp.contextLayers.push(marker, circle);
+      });
+
+      if (polylinePoints.length >= 2) {
+        const line = L.polyline(polylinePoints, {
+          color: '#f59e0b',
+          weight: 3,
+          dashArray: '6, 8',
+          opacity: 0.75
+        }).addTo(mp.mapInstance);
+        mp.contextLayers.push(line);
+      }
+    }
+
+    function clearActiveMapPin() {
+      const mp = appState.mapPicker;
+      if (mp.activeMarker) {
+        mp.mapInstance.removeLayer(mp.activeMarker);
+        mp.activeMarker = null;
+      }
+      if (mp.activeCircle) {
+        mp.mapInstance.removeLayer(mp.activeCircle);
+        mp.activeCircle = null;
+      }
+    }
+
+    function setMapPickerPosition(lat, lng, centerView = false) {
+      const mp = appState.mapPicker;
+      mp.selectedLat = Number(lat.toFixed(6));
+      mp.selectedLng = Number(lng.toFixed(6));
+      updateMapCoordsPreviewText();
+
+      if (!mp.activeMarker) {
+        const activeIcon = L.divIcon({
+          className: '',
+          html: `<div class="custom-cp-pin" style="width:34px;height:34px;background:#0284c7;">${mp.cpIndex + 1}</div>`,
+          iconSize: [34, 34],
+          iconAnchor: [17, 17]
+        });
+
+        mp.activeMarker = L.marker([mp.selectedLat, mp.selectedLng], {
+          icon: activeIcon,
+          draggable: true
+        }).addTo(mp.mapInstance);
+
+        mp.activeMarker.on('drag', (e) => {
+          const pos = e.target.getLatLng();
+          mp.selectedLat = Number(pos.lat.toFixed(6));
+          mp.selectedLng = Number(pos.lng.toFixed(6));
+          if (mp.activeCircle) mp.activeCircle.setLatLng(pos);
+          updateMapCoordsPreviewText();
+        });
+
+        mp.activeCircle = L.circle([mp.selectedLat, mp.selectedLng], {
+          radius: mp.selectedRadius,
+          color: '#38bdf8',
+          weight: 2.5,
+          fillColor: '#0284c7',
+          fillOpacity: 0.25
+        }).addTo(mp.mapInstance);
+      } else {
+        mp.activeMarker.setLatLng([mp.selectedLat, mp.selectedLng]);
+        mp.activeCircle.setLatLng([mp.selectedLat, mp.selectedLng]);
+        mp.activeCircle.setRadius(mp.selectedRadius);
+      }
+
+      if (centerView) {
+        mp.mapInstance.setView([mp.selectedLat, mp.selectedLng], 16);
+      }
+    }
+
+    function onMapRadiusSliderChange(val) {
+      const radius = parseInt(val, 10) || 50;
+      const mp = appState.mapPicker;
+      mp.selectedRadius = radius;
+      document.getElementById('map-radius-display').textContent = `${radius} m`;
+      if (mp.activeCircle) {
+        mp.activeCircle.setRadius(radius);
+      }
+    }
+
+    function updateMapCoordsPreviewText() {
+      const mp = appState.mapPicker;
+      const el = document.getElementById('map-coords-preview');
+      if (mp.selectedLat !== null && mp.selectedLng !== null) {
+        el.textContent = `${mp.selectedLat.toFixed(5)}, ${mp.selectedLng.toFixed(5)} • ${mp.selectedRadius}m`;
+      } else {
+        el.textContent = 'Haritaya dokunarak nokta seçin';
+      }
+    }
+
+    function centerMapOnUserLocation(silent = false) {
+      const mp = appState.mapPicker;
+      if (!('geolocation' in navigator)) {
+        if (!silent) showToast('Tarayıcı konum servisini desteklemiyor.', 'warning');
+        return;
+      }
+
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          const { latitude, longitude } = pos.coords;
+          if (mp.mapInstance) {
+            mp.mapInstance.setView([latitude, longitude], 16);
+            if (!silent) {
+              setMapPickerPosition(latitude, longitude, false);
+              showToast('Mevcut konumunuza odaklanıldı.', 'info');
+            }
+          }
+        },
+        () => {
+          if (!silent) showToast('Konum alınamadı, haritadan manuel seçebilirsiniz.', 'warning');
+        },
+        { enableHighAccuracy: true, timeout: 6000, maximumAge: 5000 }
+      );
+    }
+
+    function saveMapPickerSelection() {
+      const mp = appState.mapPicker;
+      if (mp.selectedLat === null || mp.selectedLng === null) {
+        showToast('Lütfen önce harita üzerinden bir nokta seçin.', 'warning');
+        return;
+      }
+
+      const route = appState.routes.find(r => r.id === mp.routeId);
+      if (route && route.checkpoints[mp.cpIndex]) {
+        route.checkpoints[mp.cpIndex].lat = mp.selectedLat;
+        route.checkpoints[mp.cpIndex].lng = mp.selectedLng;
+        route.checkpoints[mp.cpIndex].radius = mp.selectedRadius;
+        saveAllData();
+        populateRouteSelectors();
+        renderRoutesManager();
+        showToast(`"${route.checkpoints[mp.cpIndex].name}" (${mp.selectedRadius}m daire) kaydedildi!`, 'success');
+      }
+      closeMapPicker();
+    }
+
+    function closeMapPicker() {
+      document.getElementById('map-picker-modal').classList.add('hidden');
+    }
+
+    /* ==========================================================================
+       4. 3 KATMANLI AKILLI GEOFENCE ALGORİTMASI (50M DAİRE + VEKTÖR KESİŞİMİ + ATLAMA KORUMASI)
+       ========================================================================== */
+    function calculateHaversineMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371000;
+      const toRad = deg => (deg * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+
+    // Katman 2: İki GPS noktası (P1 -> P2) arasındaki doğru parçasının hedef daireye olan en kısa mesafesini (metre) hesaplar
+    function getSegmentToCircleMinDistanceMeters(lat1, lng1, lat2, lng2, targetLat, targetLng) {
+      if (lat1 === null || lng1 === null) {
+        return calculateHaversineMeters(lat2, lng2, targetLat, targetLng);
+      }
+      const cosLat = Math.cos((targetLat * Math.PI) / 180);
+      const mPerDegLat = 111132.92;
+      const mPerDegLng = 111412.84 * cosLat;
+
+      // Yerel düzlem (metre) koordinat dönüşümü (Hedef merkez = [0, 0])
+      const x1 = (lng1 - targetLng) * mPerDegLng;
+      const y1 = (lat1 - targetLat) * mPerDegLat;
+      const x2 = (lng2 - targetLng) * mPerDegLng;
+      const y2 = (lat2 - targetLat) * mPerDegLat;
+
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const lenSq = dx * dx + dy * dy;
+
+      if (lenSq < 0.01) {
+        return Math.hypot(x2, y2);
+      }
+
+      // Orijinin [P1, P2] doğru parçası üzerindeki izdüşüm parametresi t ∈ [0, 1]
+      let t = -(x1 * dx + y1 * dy) / lenSq;
+      t = Math.max(0, Math.min(1, t));
+
+      const closestX = x1 + t * dx;
+      const closestY = y1 + t * dy;
+      return Math.hypot(closestX, closestY);
+    }
+
+    function toggleGpsMode() {
+      appState.settings.gpsEnabled = !appState.settings.gpsEnabled;
+      saveAllData();
+      updateGpsModeUI();
+      updateIdleDrivePreview();
+      showToast(
+        appState.settings.gpsEnabled ? 'Otomatik GPS Daire geçişi aktif edildi.' : 'Otomatik GPS geçişi kapatıldı (Sadece Manuel).',
+        'info'
+      );
+    }
+
+    function updateGpsModeUI() {
+      const btn = document.getElementById('gps-mode-toggle-btn');
+      const label = document.getElementById('gps-mode-label');
+      if (appState.settings.gpsEnabled) {
+        btn.className = 'px-3 py-1.5 rounded-xl border border-sky-500/50 bg-sky-500/15 text-sky-300 text-xs font-extrabold flex items-center gap-1.5 transition active:scale-95';
+        label.textContent = 'GPS Oto-Geçiş: AÇIK';
+      } else {
+        btn.className = 'px-3 py-1.5 rounded-xl border border-borderDark bg-surfaceLight text-slate-400 text-xs font-extrabold flex items-center gap-1.5 transition active:scale-95';
+        label.textContent = 'GPS Oto-Geçiş: KAPALI';
+      }
+    }
+
+    function updateGlobalGpsRadius(val) {
+      const num = parseInt(val, 10) || 50;
+      appState.settings.defaultRadiusMeters = num;
+      document.getElementById('radius-value-badge').textContent = `${num} m`;
+      saveAllData();
+    }
+
+    function startGpsTracking() {
+      const badge = document.getElementById('gps-status-badge');
+      if (!('geolocation' in navigator)) {
+        badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-red-500"></span> GPS Desteklenmiyor';
+        badge.className = 'text-[11px] font-semibold text-red-400 flex items-center gap-1';
+        return;
+      }
+
+      stopGpsTracking();
+      badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span> GPS Aranıyor...';
+      badge.className = 'text-[11px] font-semibold text-amber-300 flex items-center gap-1';
+
+      appState.gps.watchId = navigator.geolocation.watchPosition(
+        handleGpsPositionUpdate,
+        handleGpsError,
+        {
+          enableHighAccuracy: true,
+          maximumAge: 1000,
+          timeout: 5000
+        }
+      );
+    }
+
+    function stopGpsTracking() {
+      if (appState.gps.watchId !== null && 'geolocation' in navigator) {
+        navigator.geolocation.clearWatch(appState.gps.watchId);
+        appState.gps.watchId = null;
+      }
+      appState.gps.prevLat = null;
+      appState.gps.prevLng = null;
+      appState.gps.distanceToNext = null;
+
+      const badge = document.getElementById('gps-status-badge');
+      badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span> GPS: Kapalı';
+      badge.className = 'text-[11px] font-medium text-slate-400 flex items-center gap-1';
+    }
+
+    function handleGpsPositionUpdate(pos) {
+      const { latitude, longitude, accuracy } = pos.coords;
+      const prevLat = appState.gps.currentLat;
+      const prevLng = appState.gps.currentLng;
+
+      appState.gps.prevLat = prevLat;
+      appState.gps.prevLng = prevLng;
+      appState.gps.currentLat = latitude;
+      appState.gps.currentLng = longitude;
+      appState.gps.accuracy = Math.round(accuracy);
+      appState.gps.error = null;
+
+      const badge = document.getElementById('gps-status-badge');
+      badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span> GPS Aktif ±${appState.gps.accuracy}m`;
+      badge.className = 'text-[11px] font-semibold text-emerald-400 flex items-center gap-1';
+
+      if (!appState.session.isActive || !appState.settings.gpsEnabled) return;
+
+      const s = appState.session;
+      const currentIdx = s.splits.length;
+      if (currentIdx >= s.checkpoints.length) return;
+
+      const targetCp = s.checkpoints[currentIdx];
+      const targetRadius = targetCp.radius || appState.settings.defaultRadiusMeters || 50;
+
+      // Sıradaki hedef noktada koordinat varsa mesafeyi hesapla ve HUD'u güncelle
+      if (targetCp.lat !== null && targetCp.lng !== null) {
+        const distCenter = calculateHaversineMeters(latitude, longitude, targetCp.lat, targetCp.lng);
+        const minSegmentDist = getSegmentToCircleMinDistanceMeters(prevLat, prevLng, latitude, longitude, targetCp.lat, targetCp.lng);
+
+        appState.gps.distanceToNext = distCenter;
+        if (s.initialDistanceToNext === null || distCenter > s.initialDistanceToNext) {
+          s.initialDistanceToNext = Math.max(distCenter, targetRadius * 2);
+        }
+
+        updateGpsHudDisplay(distCenter, true, targetRadius);
+
+        // Katman 1 (Daire İçi) + Katman 2 (Çizgi Kesişimi) + 5sn Debounce
+        const now = Date.now();
+        const cooldownPassed = (now - (s.lastTriggerTimestamp || 0)) > 5000;
+        if ((distCenter <= targetRadius || minSegmentDist <= targetRadius) && cooldownPassed) {
+          if (navigator.vibrate) navigator.vibrate([80, 40, 80]);
+          recordCheckpoint('GPS');
+          return;
+        }
+      } else {
+        appState.gps.distanceToNext = null;
+        updateGpsHudDisplay(null, false, targetRadius);
+      }
+
+      // Katman 3 (Nokta Atlama / Bypass Koruması):
+      // Eğer mevcut nokta pas geçildiyse ve bir sonraki noktanın (currentIdx + 1) dairesine girildiyse
+      const nextIdx = currentIdx + 1;
+      if (nextIdx < s.checkpoints.length) {
+        const upcomingCp = s.checkpoints[nextIdx];
+        const upcomingRadius = upcomingCp.radius || appState.settings.defaultRadiusMeters || 50;
+        if (upcomingCp.lat !== null && upcomingCp.lng !== null) {
+          const distUpcoming = calculateHaversineMeters(latitude, longitude, upcomingCp.lat, upcomingCp.lng);
+          const segUpcoming = getSegmentToCircleMinDistanceMeters(prevLat, prevLng, latitude, longitude, upcomingCp.lat, upcomingCp.lng);
+          const now = Date.now();
+          if ((distUpcoming <= upcomingRadius || segUpcoming <= upcomingRadius) && (now - (s.lastTriggerTimestamp || 0)) > 5000) {
+            if (navigator.vibrate) navigator.vibrate([60, 40, 60, 40, 100]);
+            recordSkippedAndCurrentCheckpoint();
+          }
+        }
+      }
+    }
+
+    function handleGpsError(err) {
+      appState.gps.error = err.message;
+      const badge = document.getElementById('gps-status-badge');
+      let reason = 'Konum Hatası';
+      if (err.code === 1) reason = 'Konum İzni Reddedildi';
+      else if (err.code === 2) reason = 'GPS Sinyali Yok';
+      else if (err.code === 3) reason = 'GPS Zaman Aşımı';
+
+      badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-red-500"></span> ${reason}`;
+      badge.className = 'text-[11px] font-semibold text-red-400 flex items-center gap-1';
+    }
+
+    function updateGpsHudDisplay(distCenterMeters, hasCoords, radiusMeters = 50) {
+      const distText = document.getElementById('gps-distance-text');
+      const bar = document.getElementById('gps-proximity-bar');
+      const gpsBadge = document.getElementById('next-cp-gps-badge');
+
+      if (!hasCoords) {
+        gpsBadge.textContent = 'Harita Seçilmedi (Manuel)';
+        gpsBadge.className = 'font-mono text-slate-500';
+        distText.textContent = 'Konum Tanımlı Değil';
+        bar.style.width = '0%';
+        return;
+      }
+
+      gpsBadge.textContent = `Oto-Tetik: ≤${radiusMeters}m Daire`;
+      gpsBadge.className = 'font-mono text-emerald-400';
+
+      if (distCenterMeters === null) {
+        distText.textContent = 'Hesaplanıyor...';
+        bar.style.width = '0%';
+        return;
+      }
+
+      const distToEdge = Math.max(0, Math.round(distCenterMeters - radiusMeters));
+      distText.textContent = distToEdge >= 1000 ? `${(distToEdge / 1000).toFixed(2)} km` : `${distToEdge} m`;
+
+      const startDist = appState.session.initialDistanceToNext || 1000;
+      const ratio = 1 - Math.max(0, Math.min(1, (distCenterMeters - radiusMeters) / Math.max(1, startDist - radiusMeters)));
+      bar.style.width = `${Math.round(ratio * 100)}%`;
+    }
+
+    function learnCurrentGpsForNextCheckpoint() {
+      const s = appState.session;
+      if (!s.isActive) return;
+      const currentIdx = s.splits.length;
+      if (currentIdx >= s.checkpoints.length) return;
+
+      if (appState.gps.currentLat === null || appState.gps.currentLng === null) {
+        showToast('Henüz geçerli bir GPS sinyali alınamadı.', 'warning');
+        return;
+      }
+
+      const targetCp = s.checkpoints[currentIdx];
+      targetCp.lat = Number(appState.gps.currentLat.toFixed(6));
+      targetCp.lng = Number(appState.gps.currentLng.toFixed(6));
+      targetCp.radius = targetCp.radius || appState.settings.defaultRadiusMeters || 50;
+
+      const route = appState.routes.find(r => r.id === s.routeId);
+      if (route && route.checkpoints[currentIdx]) {
+        route.checkpoints[currentIdx].lat = targetCp.lat;
+        route.checkpoints[currentIdx].lng = targetCp.lng;
+        route.checkpoints[currentIdx].radius = targetCp.radius;
+      }
+
+      saveAllData();
+      updateGpsHudDisplay(0, true, targetCp.radius);
+      showToast(`"${targetCp.name}" (${targetCp.radius}m daire) kaydedildi!`, 'success');
+      speakTurkish(`${targetCp.name} konumu kaydedildi.`);
+    }
+
+    /* ==========================================================================
+       5. WAKE LOCK API (EKRANIN KAPANMASINI ÖNLEME)
+       ========================================================================== */
+    async function requestWakeLock() {
+      const badge = document.getElementById('wakelock-badge');
+      if ('wakeLock' in navigator) {
+        try {
+          appState.wakeLock = await navigator.wakeLock.request('screen');
+          badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span> Ekran Açık';
+          badge.className = 'text-[11px] font-semibold text-emerald-400 flex items-center gap-1';
+          appState.wakeLock.addEventListener('release', () => {
+            if (!appState.session.isActive) {
+              badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span> Ekran: Beklemede';
+              badge.className = 'text-[11px] font-medium text-slate-400 flex items-center gap-1';
+            }
+          });
+        } catch (err) {
+          badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span> Ekran Kilidi İzni Yok';
+          badge.className = 'text-[11px] font-medium text-amber-400 flex items-center gap-1';
+        }
+      } else {
+        badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> WakeLock Desteklenmiyor';
+        badge.className = 'text-[11px] font-medium text-amber-400 flex items-center gap-1';
+      }
+    }
+
+    async function releaseWakeLock() {
+      if (appState.wakeLock) {
+        try {
+          await appState.wakeLock.release();
+        } catch (e) {}
+        appState.wakeLock = null;
+      }
+      const badge = document.getElementById('wakelock-badge');
+      badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span> Ekran: Beklemede';
+      badge.className = 'text-[11px] font-medium text-slate-400 flex items-center gap-1';
+    }
+
+    /* ==========================================================================
+       6. TÜRKÇE SESLİ GERİ BİLDİRİM (WEB SPEECH API)
+       ========================================================================== */
+    function speakTurkish(text) {
+      if (!appState.settings.voiceEnabled) return;
+      if (!('speechSynthesis' in window)) return;
+
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = 'tr-TR';
+        utterance.rate = 1.05;
+        utterance.pitch = 1.0;
+
+        const voices = window.speechSynthesis.getVoices();
+        const trVoice = voices.find(v => v.lang && v.lang.toLowerCase().includes('tr'));
+        if (trVoice) utterance.voice = trVoice;
+
+        window.speechSynthesis.speak(utterance);
+      } catch (e) {
+        console.warn('Sesli okuma hatası:', e);
+      }
+    }
+
+    function formatDurationForSpeech(ms) {
+      const totalSec = Math.round(ms / 1000);
+      const mins = Math.floor(totalSec / 60);
+      const secs = totalSec % 60;
+      if (mins === 0) return `${secs} saniye`;
+      if (secs === 0) return `${mins} dakika`;
+      return `${mins} dakika ${secs} saniye`;
+    }
+
+    function toggleVoice() {
+      appState.settings.voiceEnabled = !appState.settings.voiceEnabled;
+      saveAllData();
+      updateVoiceUI();
+      if (appState.settings.voiceEnabled) {
+        speakTurkish('Sesli bildirim açıldı.');
+      }
+    }
+
+    function testVoice() {
+      if (!appState.settings.voiceEnabled) {
+        showToast('Önce sesli bildirimi açmalısınız.', 'warning');
+        return;
+      }
+      speakTurkish('Organize Kavşağı geçildi. Bölüm 4 dakika 12 saniye, toplam 11 dakika 30 saniye.');
+      showToast('Sesli bildirim test ediliyor...', 'info');
+    }
+
+    function updateVoiceUI() {
+      const btn = document.getElementById('voice-toggle-btn');
+      const label = document.getElementById('voice-label');
+      const icon = document.getElementById('voice-icon');
+
+      if (appState.settings.voiceEnabled) {
+        btn.className = 'flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 text-xs font-bold transition active:scale-95';
+        label.textContent = 'Ses: AÇIK';
+        icon.innerHTML = '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/></svg>';
+      } else {
+        btn.className = 'flex items-center gap-1.5 px-3 py-2 rounded-xl border border-borderDark bg-surfaceLight text-slate-400 text-xs font-bold transition active:scale-95';
+        label.textContent = 'Ses: KAPALI';
+        icon.innerHTML = '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15zM17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"/></svg>';
+      }
+    }
+
+    /* ==========================================================================
+       7. ZAMAN FORMATLAMA VE ORTALAMA HESAPLAMA YARDIMCILARI
+       ========================================================================== */
+    function formatMMSS(ms, showTenths = false) {
+      if (ms < 0) ms = 0;
+      const totalSeconds = Math.floor(ms / 1000);
+      const hours = Math.floor(totalSeconds / 3600);
+      const minutes = Math.floor((totalSeconds % 3600) / 60);
+      const seconds = totalSeconds % 60;
+      const tenths = Math.floor((ms % 1000) / 100);
+
+      const mm = String(minutes).padStart(2, '0');
+      const ss = String(seconds).padStart(2, '0');
+
+      if (hours > 0) return `${hours}:${mm}:${ss}`;
+      if (showTenths) return `${mm}:${ss}<span class="text-2xl sm:text-3xl text-slate-500">.${tenths}</span>`;
+      return `${mm}:${ss}`;
+    }
+
+    function formatMMSSPlain(ms) {
+      if (ms < 0) ms = 0;
+      const totalSeconds = Math.round(ms / 1000);
+      const hours = Math.floor(totalSeconds / 3600);
+      const minutes = Math.floor((totalSeconds % 3600) / 60);
+      const seconds = totalSeconds % 60;
+      const mm = String(minutes).padStart(2, '0');
+      const ss = String(seconds).padStart(2, '0');
+      return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+    }
+
+    function formatDiffBadge(diffMs) {
+      if (diffMs === null || diffMs === undefined || isNaN(diffMs)) {
+        return '<span class="text-slate-500 font-mono">—</span>';
+      }
+      const diffSec = Math.round(diffMs / 1000);
+      if (diffSec === 0) return '<span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono font-bold">0sn</span>';
+      if (diffSec < 0) return `<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-mono font-bold">${diffSec}sn</span>`;
+      return `<span class="px-1.5 py-0.5 rounded bg-red-500/20 text-red-400 font-mono font-bold">+${diffSec}sn</span>`;
+    }
+
+    function getRouteSegmentAverages(routeId) {
+      const trips = appState.history.filter(t => t.routeId === routeId);
+      if (trips.length === 0) return { count: 0, avgTotalMs: null, segmentAvgs: {} };
+
+      let totalSum = 0;
+      const segSums = {};
+      const segCounts = {};
+
+      trips.forEach(trip => {
+        totalSum += trip.totalMs;
+        (trip.splits || []).forEach((sp, idx) => {
+          if (sp.skipped) return; // Atlanan noktaları ortalamaya dahil etme
+          const key = `${idx}_${sp.name}`;
+          segSums[key] = (segSums[key] || 0) + sp.segmentMs;
+          segCounts[key] = (segCounts[key] || 0) + 1;
+        });
+      });
+
+      const segmentAvgs = {};
+      Object.keys(segSums).forEach(key => {
+        segmentAvgs[key] = segSums[key] / segCounts[key];
+      });
+
+      return {
+        count: trips.length,
+        avgTotalMs: totalSum / trips.length,
+        segmentAvgs
+      };
+    }
+
+    /* ==========================================================================
+       8. SEKME GEÇİŞLERİ
+       ========================================================================== */
+    function switchTab(tabName) {
+      if (appState.session.isActive && tabName !== 'drive') {
+        showToast('Aktif yolculuk devam ederken sekme değiştirilemez.', 'warning');
+        return;
+      }
+
+      appState.currentTab = tabName;
+      ['drive', 'routes', 'history'].forEach(t => {
+        const el = document.getElementById(`tab-${t}`);
+        if (t === tabName) el.classList.remove('hidden');
+        else el.classList.add('hidden');
+      });
+
+      document.querySelectorAll('.nav-tab').forEach(btn => {
+        const isSelected = btn.getAttribute('data-tab') === tabName;
+        if (isSelected) {
+          btn.className = 'nav-tab py-2.5 px-2 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-1.5 bg-amber-500 text-black shadow transition';
+        } else {
+          btn.className = 'nav-tab py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 text-slate-400 hover:text-white transition';
+        }
+      });
+
+      if (tabName === 'routes') renderRoutesManager();
+      if (tabName === 'history') {
+        populateRouteSelectors();
+        renderHistoryView();
+      }
+      if (tabName === 'drive') {
+        populateRouteSelectors();
+        if (!appState.session.isActive) updateIdleDrivePreview();
+      }
+    }
+
+    /* ==========================================================================
+       9. SÜRÜŞ KRONOMETRESİ MOTORU VE DEVASA BUTON MANTIĞI
+       ========================================================================== */
+    function populateRouteSelectors() {
+      const driveSelect = document.getElementById('drive-route-select');
+      const historySelect = document.getElementById('history-route-filter');
+
+      const optionsHtml = appState.routes.map(r => {
+        const gpsCount = r.checkpoints.filter(c => c.lat !== null && c.lng !== null).length;
+        return `<option value="${r.id}">${escapeHtml(r.name)} (${gpsCount}/${r.checkpoints.length} Harita)</option>`;
+      }).join('');
+
+      driveSelect.innerHTML = optionsHtml;
+      if (appState.routes.some(r => r.id === appState.settings.selectedRouteId)) {
+        driveSelect.value = appState.settings.selectedRouteId;
+      } else if (appState.routes.length > 0) {
+        appState.settings.selectedRouteId = appState.routes[0].id;
+        driveSelect.value = appState.settings.selectedRouteId;
+      }
+
+      const currentHistVal = historySelect.value;
+      historySelect.innerHTML = optionsHtml;
+      if (appState.routes.some(r => r.id === currentHistVal)) {
+        historySelect.value = currentHistVal;
+      } else {
+        historySelect.value = appState.settings.selectedRouteId;
+      }
+    }
+
+    function onSelectDriveRoute(routeId) {
+      appState.settings.selectedRouteId = routeId;
+      saveAllData();
+      updateIdleDrivePreview();
+    }
+
+    function setQuickTag(tagText) {
+      document.getElementById('drive-tag-input').value = tagText;
+    }
+
+    function updateIdleDrivePreview() {
+      const route = appState.routes.find(r => r.id === appState.settings.selectedRouteId) || appState.routes[0];
+      if (!route) return;
+
+      document.getElementById('total-timer-display').innerHTML = '00:00<span class="text-2xl sm:text-3xl text-slate-500">.0</span>';
+      document.getElementById('segment-timer-display').textContent = '00:00';
+
+      const firstCp = route.checkpoints[0] || { name: 'Varış Noktası', lat: null, lng: null, radius: 50 };
+      document.getElementById('next-checkpoint-name').textContent = firstCp.name;
+
+      const hasCoords = firstCp.lat !== null && firstCp.lng !== null;
+      updateGpsHudDisplay(null, hasCoords, firstCp.radius || 50);
+
+      const avgs = getRouteSegmentAverages(route.id);
+      const firstAvg = avgs.segmentAvgs[`0_${firstCp.name}`];
+      document.getElementById('next-checkpoint-avg').textContent = firstAvg
+        ? `İlk bölüm ortalaması: ${formatMMSSPlain(firstAvg)} (${avgs.count} kayıt)`
+        : 'Bu rota için henüz geçmiş kayıt yok';
+
+      const gpsReadyCount = route.checkpoints.filter(c => c.lat !== null && c.lng !== null).length;
+      document.getElementById('live-splits-list').innerHTML =
+        `<div class="py-3 text-center text-slate-500">Seçili rota: <strong class="text-slate-300">${escapeHtml(route.name)}</strong> (${gpsReadyCount}/${route.checkpoints.length} harita noktası hazır)</div>`;
+
+      const btn = document.getElementById('mega-action-btn');
+      btn.className = 'mega-btn flex-1 w-full rounded-3xl bg-emerald-600 hover:bg-emerald-500 border-2 border-emerald-400/60 shadow-[0_0_40px_rgba(16,185,129,0.2)] flex flex-col items-center justify-center p-4 text-center cursor-pointer';
+      document.getElementById('mega-btn-badge').textContent = 'HAZIR • BAŞLANGIÇ';
+      document.getElementById('mega-btn-title').textContent = 'YOLCULUĞU BAŞLAT';
+      document.getElementById('mega-btn-subtitle').textContent = `İlk hedef: ${firstCp.name}`;
+    }
+
+    function handleMegaAction() {
+      if (navigator.vibrate) navigator.vibrate(45);
+      if (!appState.session.isActive) startDrive();
+      else recordCheckpoint('MANUEL');
+    }
+
+    function startDrive() {
+      const route = appState.routes.find(r => r.id === appState.settings.selectedRouteId);
+      if (!route || route.checkpoints.length === 0) {
+        showToast('Seçili rotada en az 1 checkpoint olmalıdır.', 'error');
+        return;
+      }
+
+      const now = Date.now();
+      const tagVal = document.getElementById('drive-tag-input').value.trim();
+
+      appState.session = {
+        isActive: true,
+        routeId: route.id,
+        routeName: route.name,
+        checkpoints: JSON.parse(JSON.stringify(route.checkpoints)),
+        tag: tagVal || 'Normal',
+        startTime: now,
+        lastSplitTime: now,
+        lastTriggerTimestamp: now,
+        initialDistanceToNext: null,
+        splits: []
+      };
+
+      saveAllData();
+      requestWakeLock();
+      if (appState.settings.gpsEnabled) startGpsTracking();
+      resumeActiveDriveUI();
+
+      const firstTarget = route.checkpoints[0].name;
+      speakTurkish(`${route.name} yolculuğu başladı. İlk hedef ${firstTarget}.`);
+    }
+
+    function resumeActiveDriveUI() {
+      document.getElementById('pre-drive-controls').classList.add('hidden');
+      document.getElementById('active-drive-banner').classList.remove('hidden');
+      document.getElementById('active-secondary-controls').classList.remove('hidden');
+
+      document.querySelectorAll('.nav-tab').forEach(btn => {
+        if (btn.getAttribute('data-tab') !== 'drive') {
+          btn.classList.add('opacity-40', 'cursor-not-allowed');
+        }
+      });
+
+      document.getElementById('active-route-title').textContent = `${appState.session.routeName} (${appState.session.tag})`;
+      updateActiveDriveStateUI();
+
+      if (appState.settings.gpsEnabled && appState.gps.watchId === null) {
+        startGpsTracking();
+      }
+
+      if (appState.timerInterval) clearInterval(appState.timerInterval);
+      appState.timerInterval = setInterval(updateLiveTimers, 100);
+      updateLiveTimers();
+    }
+
+    function updateLiveTimers() {
+      if (!appState.session.isActive) return;
+      const now = Date.now();
+      const totalElapsed = now - appState.session.startTime;
+      const segmentElapsed = now - appState.session.lastSplitTime;
+
+      document.getElementById('total-timer-display').innerHTML = formatMMSS(totalElapsed, true);
+      document.getElementById('segment-timer-display').textContent = formatMMSSPlain(segmentElapsed);
+    }
+
+    // Bir nokta pas geçilip bir sonraki noktaya varıldığında çalışan kurtarma kaydı
+    function recordSkippedAndCurrentCheckpoint() {
+      const s = appState.session;
+      const skippedIdx = s.splits.length;
+      const currentIdx = skippedIdx + 1;
+      if (currentIdx >= s.checkpoints.length) return;
+
+      const now = Date.now();
+      const skippedCp = s.checkpoints[skippedIdx];
+      const currentCp = s.checkpoints[currentIdx];
+
+      // 1) Pas geçilen noktayı 'Atlandı' olarak kaydet
+      s.splits.push({
+        index: skippedIdx,
+        name: skippedCp.name,
+        segmentMs: 0,
+        totalMs: now - s.startTime,
+        timestamp: now,
+        triggerType: 'ATLANDI',
+        skipped: true
+      });
+
+      // 2) Ulaşılan bir sonraki noktayı normal kaydet
+      const segmentMs = now - s.lastSplitTime;
+      const totalMs = now - s.startTime;
+      s.splits.push({
+        index: currentIdx,
+        name: currentCp.name,
+        segmentMs,
+        totalMs,
+        timestamp: now,
+        triggerType: 'GPS',
+        skipped: false
+      });
+
+      s.lastSplitTime = now;
+      s.lastTriggerTimestamp = now;
+      s.initialDistanceToNext = null;
+
+      const isFinal = s.splits.length === s.checkpoints.length;
+      if (isFinal) {
+        speakTurkish(`${skippedCp.name} atlandı. Varış noktası ${currentCp.name} geçildi. Toplam ${formatDurationForSpeech(totalMs)}.`);
+        finishAndSaveDrive();
+      } else {
+        const nextCp = s.checkpoints[s.splits.length];
+        speakTurkish(`${skippedCp.name} atlandı. ${currentCp.name} geçildi. Sıradaki ${nextCp.name}.`);
+        showToast(`${skippedCp.name} atlandı → ${currentCp.name} kaydedildi!`, 'warning');
+        saveAllData();
+        updateActiveDriveStateUI();
+      }
+    }
+
+    function recordCheckpoint(triggerType = 'MANUEL') {
+      const s = appState.session;
+      const currentIdx = s.splits.length;
+      if (currentIdx >= s.checkpoints.length) return;
+
+      const now = Date.now();
+      const cpObj = s.checkpoints[currentIdx];
+      const cpName = cpObj.name;
+      const segmentMs = now - s.lastSplitTime;
+      const totalMs = now - s.startTime;
+
+      s.splits.push({
+        index: currentIdx,
+        name: cpName,
+        segmentMs,
+        totalMs,
+        timestamp: now,
+        triggerType,
+        skipped: false
+      });
+      s.lastSplitTime = now;
+      s.lastTriggerTimestamp = now;
+      s.initialDistanceToNext = null;
+
+      const isFinal = s.splits.length === s.checkpoints.length;
+
+      if (isFinal) {
+        const segSpeech = formatDurationForSpeech(segmentMs);
+        const totSpeech = formatDurationForSpeech(totalMs);
+        speakTurkish(`Varış noktası ${cpName} geçildi. Bölüm ${segSpeech}, toplam ${totSpeech}. Kaydedildi.`);
+        finishAndSaveDrive();
+      } else {
+        const nextCp = s.checkpoints[s.splits.length];
+        const segSpeech = formatDurationForSpeech(segmentMs);
+        const totSpeech = formatDurationForSpeech(totalMs);
+        speakTurkish(`${cpName} geçildi. Bölüm ${segSpeech}, toplam ${totSpeech}. Sıradaki ${nextCp.name}.`);
+
+        if (triggerType === 'GPS') {
+          showToast(`GPS Daire Geçişi: ${cpName}`, 'success');
+        }
+
+        saveAllData();
+        updateActiveDriveStateUI();
+      }
+    }
+
+    function updateActiveDriveStateUI() {
+      const s = appState.session;
+      const passedCount = s.splits.length;
+      const totalCount = s.checkpoints.length;
+      const nextCp = s.checkpoints[passedCount];
+      const isLastStep = passedCount === totalCount - 1;
+
+      document.getElementById('active-progress-pill').textContent = `${passedCount} / ${totalCount}`;
+      document.getElementById('next-checkpoint-name').textContent = nextCp.name;
+
+      const hasCoords = nextCp.lat !== null && nextCp.lng !== null;
+      updateGpsHudDisplay(null, hasCoords, nextCp.radius || 50);
+
+      const avgs = getRouteSegmentAverages(s.routeId);
+      const targetAvg = avgs.segmentAvgs[`${passedCount}_${nextCp.name}`];
+      document.getElementById('next-checkpoint-avg').textContent = targetAvg
+        ? `Bu bölüm ortalaması: ${formatMMSSPlain(targetAvg)}`
+        : 'Bu bölüm için henüz ortalama veri yok';
+
+      const btn = document.getElementById('mega-action-btn');
+      if (isLastStep) {
+        btn.className = 'mega-btn flex-1 w-full rounded-3xl bg-amber-500 hover:bg-amber-400 border-2 border-amber-200 shadow-[0_0_45px_rgba(245,158,11,0.3)] flex flex-col items-center justify-center p-4 text-center cursor-pointer';
+        document.getElementById('mega-btn-badge').className = 'px-3 py-1 rounded-full bg-black/25 text-black text-xs font-black uppercase tracking-widest mb-2';
+        document.getElementById('mega-btn-badge').textContent = `SON NOKTA (${passedCount + 1}/${totalCount})`;
+        document.getElementById('mega-btn-title').className = 'text-3xl sm:text-4xl font-black tracking-tight text-black uppercase leading-tight';
+        document.getElementById('mega-btn-title').textContent = 'VARIŞ / BİTİR (MANUEL)';
+        document.getElementById('mega-btn-subtitle').className = 'text-base sm:text-lg font-extrabold text-black/85 mt-1.5 max-w-sm truncate';
+        document.getElementById('mega-btn-subtitle').textContent = nextCp.name;
+      } else {
+        btn.className = 'mega-btn flex-1 w-full rounded-3xl bg-sky-600 hover:bg-sky-500 border-2 border-sky-300/60 shadow-[0_0_40px_rgba(2,132,199,0.25)] flex flex-col items-center justify-center p-4 text-center cursor-pointer';
+        document.getElementById('mega-btn-badge').className = 'px-3 py-1 rounded-full bg-black/30 text-white text-xs font-extrabold uppercase tracking-widest mb-2';
+        document.getElementById('mega-btn-badge').textContent = `NOKTA ${passedCount + 1} / ${totalCount}`;
+        document.getElementById('mega-btn-title').className = 'text-3xl sm:text-4xl font-black tracking-tight text-white uppercase leading-tight';
+        document.getElementById('mega-btn-title').textContent = 'CHECKPOINT GEÇİLDİ (MANUEL)';
+        document.getElementById('mega-btn-subtitle').className = 'text-base sm:text-lg font-extrabold text-sky-100 mt-1.5 max-w-sm truncate';
+        document.getElementById('mega-btn-subtitle').textContent = nextCp.name;
+      }
+
+      const listEl = document.getElementById('live-splits-list');
+      if (s.splits.length === 0) {
+        listEl.innerHTML = `<div class="py-3 text-center text-slate-500">İlk nokta bekleniyor: <strong class="text-slate-300">${escapeHtml(nextCp.name)}</strong></div>`;
+      } else {
+        listEl.innerHTML = [...s.splits].reverse().map(sp => {
+          if (sp.skipped) {
+            return `
+              <div class="py-2 px-1 flex items-center justify-between gap-2 opacity-60">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="w-5 h-5 rounded-full bg-slate-800 text-slate-400 font-mono text-[11px] font-bold flex items-center justify-center shrink-0">${sp.index + 1}</span>
+                  <span class="font-bold text-slate-400 line-through truncate">${escapeHtml(sp.name)}</span>
+                  <span class="px-1 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold">ATLANDI</span>
+                </div>
+                <span class="font-mono text-xs text-slate-500">—</span>
+              </div>
+            `;
+          }
+          const avgMs = avgs.segmentAvgs[`${sp.index}_${sp.name}`];
+          const diffMs = avgMs !== undefined ? (sp.segmentMs - avgMs) : null;
+          const modeTag = sp.triggerType === 'GPS'
+            ? '<span class="px-1 rounded bg-sky-500/20 text-sky-300 text-[9px] font-bold">GPS</span>'
+            : '';
+          return `
+            <div class="py-2 px-1 flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="w-5 h-5 rounded-full bg-emerald-500/20 text-emerald-400 font-mono text-[11px] font-bold flex items-center justify-center shrink-0">${sp.index + 1}</span>
+                <span class="font-bold text-slate-200 truncate">${escapeHtml(sp.name)}</span>
+                ${modeTag}
+              </div>
+              <div class="flex items-center gap-2 shrink-0 font-mono text-xs">
+                <span class="text-amber-400 font-bold">${formatMMSSPlain(sp.segmentMs)}</span>
+                <span class="text-slate-500">/</span>
+                <span class="text-slate-300">${formatMMSSPlain(sp.totalMs)}</span>
+                ${formatDiffBadge(diffMs)}
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    function undoLastCheckpoint() {
+      const s = appState.session;
+      if (!s.isActive || s.splits.length === 0) {
+        showToast('Geri alınacak geçilmiş nokta yok.', 'warning');
+        return;
+      }
+      if (navigator.vibrate) navigator.vibrate([30, 30, 30]);
+
+      const removed = s.splits.pop();
+      s.lastTriggerTimestamp = Date.now();
+      s.initialDistanceToNext = null;
+
+      if (s.splits.length === 0) s.lastSplitTime = s.startTime;
+      else s.lastSplitTime = s.splits[s.splits.length - 1].timestamp;
+
+      saveAllData();
+      updateActiveDriveStateUI();
+      speakTurkish(`${removed.name} geri alındı.`);
+      showToast(`"${removed.name}" noktası geri alındı.`, 'info');
+    }
+
+    function confirmCancelDrive() {
+      openConfirmModal(
+        'Yolculuğu İptal Et?',
+        'Mevcut kronometre verileri kaydedilmeden silinecek. Emin misiniz?',
+        () => {
+          resetDriveSession();
+          showToast('Yolculuk iptal edildi.', 'info');
+        }
+      );
+    }
+
+    function finishAndSaveDrive() {
+      const s = appState.session;
+      const lastSplit = s.splits[s.splits.length - 1];
+      const totalMs = lastSplit ? lastSplit.totalMs : (Date.now() - s.startTime);
+
+      const tripRecord = {
+        id: 'trip_' + Date.now(),
+        routeId: s.routeId,
+        routeName: s.routeName,
+        tag: s.tag,
+        dateISO: new Date(s.startTime).toISOString(),
+        totalMs,
+        splits: s.splits
+      };
+
+      appState.history.unshift(tripRecord);
+      const finishedRouteId = s.routeId;
+      resetDriveSession();
+
+      document.getElementById('history-route-filter').value = finishedRouteId;
+      switchTab('history');
+      showToast(`Yolculuk kaydedildi! Toplam: ${formatMMSSPlain(totalMs)}`, 'success');
+    }
+
+    function resetDriveSession() {
+      if (appState.timerInterval) {
+        clearInterval(appState.timerInterval);
+        appState.timerInterval = null;
+      }
+
+      appState.session = {
+        isActive: false,
+        routeId: null,
+        routeName: '',
+        checkpoints: [],
+        tag: '',
+        startTime: null,
+        lastSplitTime: null,
+        lastTriggerTimestamp: 0,
+        initialDistanceToNext: null,
+        splits: []
+      };
+
+      saveAllData();
+      releaseWakeLock();
+      stopGpsTracking();
+
+      document.getElementById('pre-drive-controls').classList.remove('hidden');
+      document.getElementById('active-drive-banner').classList.add('hidden');
+      document.getElementById('active-secondary-controls').classList.add('hidden');
+
+      document.querySelectorAll('.nav-tab').forEach(btn => {
+        btn.classList.remove('opacity-40', 'cursor-not-allowed');
+      });
+
+      document.getElementById('mega-btn-badge').className = 'px-3 py-1 rounded-full bg-black/30 text-white/90 text-xs font-extrabold uppercase tracking-widest mb-2';
+      document.getElementById('mega-btn-title').className = 'text-3xl sm:text-4xl font-black tracking-tight text-white uppercase leading-tight';
+      document.getElementById('mega-btn-subtitle').className = 'text-sm sm:text-base font-semibold text-white/85 mt-1.5 max-w-sm truncate';
+
+      updateIdleDrivePreview();
+    }
+
+    /* ==========================================================================
+       10. ROTALAR VE CHECKPOINT YÖNETİMİ
+       ========================================================================== */
+    function createNewRoute() {
+      const input = document.getElementById('new-route-name');
+      const name = input.value.trim();
+      if (!name) {
+        showToast('Lütfen bir rota adı girin.', 'warning');
+        return;
+      }
+
+      const defaultRad = appState.settings.defaultRadiusMeters || 50;
+      const newRoute = {
+        id: 'route_' + Date.now(),
+        name,
+        checkpoints: [
+          { name: '1. Ara Nokta', lat: null, lng: null, radius: defaultRad },
+          { name: 'Varış Noktası', lat: null, lng: null, radius: defaultRad }
+        ]
+      };
+
+      appState.routes.push(newRoute);
+      appState.settings.selectedRouteId = newRoute.id;
+      input.value = '';
+      saveAllData();
+      populateRouteSelectors();
+      renderRoutesManager();
+      showToast(`"${name}" rotası oluşturuldu.`, 'success');
+    }
+
+    function deleteRoute(routeId) {
+      if (appState.routes.length <= 1) {
+        showToast('En az bir rota bulunmalıdır.', 'warning');
+        return;
+      }
+      const route = appState.routes.find(r => r.id === routeId);
+      openConfirmModal(
+        'Rotayı Sil?',
+        `"${route ? route.name : ''}" rotasını silmek istediğinize emin misiniz?`,
+        () => {
+          appState.routes = appState.routes.filter(r => r.id !== routeId);
+          if (appState.settings.selectedRouteId === routeId) {
+            appState.settings.selectedRouteId = appState.routes[0].id;
+          }
+          saveAllData();
+          populateRouteSelectors();
+          renderRoutesManager();
+          showToast('Rota silindi.', 'info');
+        }
+      );
+    }
+
+    function renameRoute(routeId, newName) {
+      const trimmed = newName.trim();
+      if (!trimmed) return;
+      const route = appState.routes.find(r => r.id === routeId);
+      if (route && route.name !== trimmed) {
+        route.name = trimmed;
+        saveAllData();
+        populateRouteSelectors();
+        showToast('Rota adı güncellendi.', 'success');
+      }
+    }
+
+    function addCheckpointToRoute(routeId) {
+      const input = document.getElementById(`add-cp-input-${routeId}`);
+      const cpName = input.value.trim();
+      if (!cpName) {
+        showToast('Checkpoint adını yazın.', 'warning');
+        return;
+      }
+      const route = appState.routes.find(r => r.id === routeId);
+      if (!route) return;
+
+      route.checkpoints.push({
+        name: cpName,
+        lat: null,
+        lng: null,
+        radius: appState.settings.defaultRadiusMeters || 50
+      });
+      input.value = '';
+      saveAllData();
+      populateRouteSelectors();
+      renderRoutesManager();
+      showToast(`"${cpName}" eklendi.`, 'success');
+    }
+
+    function updateCheckpointName(routeId, idx, newName) {
+      const trimmed = newName.trim();
+      if (!trimmed) return;
+      const route = appState.routes.find(r => r.id === routeId);
+      if (route && route.checkpoints[idx] && route.checkpoints[idx].name !== trimmed) {
+        route.checkpoints[idx].name = trimmed;
+        saveAllData();
+      }
+    }
+
+    function clearCheckpointCoords(routeId, idx) {
+      const route = appState.routes.find(r => r.id === routeId);
+      if (!route || !route.checkpoints[idx]) return;
+      route.checkpoints[idx].lat = null;
+      route.checkpoints[idx].lng = null;
+      saveAllData();
+      populateRouteSelectors();
+      renderRoutesManager();
+      showToast('Harita konumu temizlendi.', 'info');
+    }
+
+    function moveCheckpoint(routeId, idx, direction) {
+      const route = appState.routes.find(r => r.id === routeId);
+      if (!route) return;
+      const targetIdx = idx + direction;
+      if (targetIdx < 0 || targetIdx >= route.checkpoints.length) return;
+
+      const temp = route.checkpoints[idx];
+      route.checkpoints[idx] = route.checkpoints[targetIdx];
+      route.checkpoints[targetIdx] = temp;
+
+      saveAllData();
+      renderRoutesManager();
+    }
+
+    function removeCheckpoint(routeId, idx) {
+      const route = appState.routes.find(r => r.id === routeId);
+      if (!route) return;
+      if (route.checkpoints.length <= 1) {
+        showToast('Bir rotada en az 1 nokta bulunmalıdır.', 'warning');
+        return;
+      }
+      route.checkpoints.splice(idx, 1);
+      saveAllData();
+      populateRouteSelectors();
+      renderRoutesManager();
+    }
+
+    function renderRoutesManager() {
+      const container = document.getElementById('routes-list-container');
+      container.innerHTML = appState.routes.map(route => {
+        const cpItemsHtml = route.checkpoints.map((cp, idx) => {
+          const isLast = idx === route.checkpoints.length - 1;
+          const hasCoords = cp.lat !== null && cp.lng !== null;
+          const radiusVal = cp.radius || 50;
+
+          return `
+            <div class="flex flex-col gap-2 bg-oled border border-borderDark rounded-2xl p-2.5">
+              <!-- Üst Satır: Sıra No + Nokta Adı + Sıralama/Silme -->
+              <div class="flex items-center gap-1.5">
+                <span class="w-6 h-6 rounded-lg ${isLast ? 'bg-amber-500/20 text-amber-400' : 'bg-surfaceLight text-slate-400'} font-mono text-xs font-extrabold flex items-center justify-center shrink-0">
+                  ${idx + 1}
+                </span>
+                <input
+                  type="text"
+                  value="${escapeHtml(cp.name)}"
+                  onchange="updateCheckpointName('${route.id}', ${idx}, this.value)"
+                  class="flex-1 bg-transparent text-sm font-bold text-white px-1.5 py-1 focus:outline-none focus:bg-surfaceLight rounded-lg min-w-0"
+                />
+                <div class="flex items-center gap-0.5 shrink-0">
+                  <button onclick="moveCheckpoint('${route.id}', ${idx}, -1)" ${idx === 0 ? 'disabled' : ''} class="p-1.5 rounded-lg text-slate-400 hover:text-white disabled:opacity-25">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg>
+                  </button>
+                  <button onclick="moveCheckpoint('${route.id}', ${idx}, 1)" ${isLast ? 'disabled' : ''} class="p-1.5 rounded-lg text-slate-400 hover:text-white disabled:opacity-25">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+                  </button>
+                  <button onclick="removeCheckpoint('${route.id}', ${idx})" class="p-1.5 rounded-lg text-red-400/80 hover:text-red-400 hover:bg-red-950/40">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Alt Satır: Haritadan Seç Butonu & Seçili Daire Bilgisi -->
+              <div class="flex flex-wrap items-center justify-between gap-2 pl-7">
+                <button
+                  onclick="openMapPicker('${route.id}', ${idx})"
+                  class="px-3 py-1.5 rounded-xl ${hasCoords ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-sky-500/15 border-sky-500/40 text-sky-300'} border text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition"
+                >
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                  <span>${hasCoords ? `Haritada Düzenle (${radiusVal}m Daire)` : 'Haritadan Seç'}</span>
+                </button>
+
+                ${hasCoords
+                  ? `<div class="flex items-center gap-1.5">
+                       <span class="font-mono text-[10px] text-slate-400">${cp.lat.toFixed(4)}, ${cp.lng.toFixed(4)}</span>
+                       <button onclick="clearCheckpointCoords('${route.id}', ${idx})" class="text-[11px] text-slate-500 hover:text-red-400 px-1.5 py-0.5">Sil</button>
+                     </div>`
+                  : `<span class="text-[11px] text-slate-500">Sadece manuel buton</span>`
+                }
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        return `
+          <div class="bg-surface border border-borderDark rounded-2xl p-4 flex flex-col gap-3">
+            <div class="flex items-center justify-between gap-2 border-b border-borderDark pb-2.5">
+              <input
+                type="text"
+                value="${escapeHtml(route.name)}"
+                onchange="renameRoute('${route.id}', this.value)"
+                class="flex-1 bg-transparent text-base font-extrabold text-amber-400 focus:outline-none focus:bg-oled px-2 py-1 rounded-lg"
+              />
+              <button onclick="deleteRoute('${route.id}')" class="px-2.5 py-1.5 rounded-xl bg-red-950/40 hover:bg-red-900/50 text-red-400 text-xs font-bold transition">
+                Rotayı Sil
+              </button>
+            </div>
+
+            <div class="flex flex-col gap-2">
+              ${cpItemsHtml}
+            </div>
+
+            <!-- Yeni Checkpoint Ekleme -->
+            <div class="flex gap-2 pt-1">
+              <input
+                id="add-cp-input-${route.id}"
+                type="text"
+                placeholder="Yeni checkpoint adı..."
+                onkeydown="if(event.key==='Enter') addCheckpointToRoute('${route.id}')"
+                class="flex-1 bg-oled border border-borderDark rounded-xl px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+              />
+              <button onclick="addCheckpointToRoute('${route.id}')" class="px-3.5 py-2 rounded-xl bg-surfaceLight hover:bg-slate-800 border border-borderDark text-emerald-400 font-bold text-xs shrink-0 active:scale-95 transition">
+                + Nokta Ekle
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    /* ==========================================================================
+       11. GEÇMİŞ KAYITLAR, SEGMENT KIYASLAMA VE CSV/JSON DIŞA AKTARMA
+       ========================================================================== */
+    function renderHistoryView() {
+      const routeId = document.getElementById('history-route-filter').value;
+      const trips = appState.history.filter(t => t.routeId === routeId);
+      const summaryEl = document.getElementById('history-summary-cards');
+      const compBodyEl = document.getElementById('segment-comparison-body');
+      const listEl = document.getElementById('history-trips-list');
+
+      if (trips.length === 0) {
+        summaryEl.innerHTML = `
+          <div class="col-span-3 bg-surface border border-borderDark rounded-2xl p-4 text-center text-slate-400 text-sm">
+            Bu rota için henüz kaydedilmiş yolculuk bulunmuyor.
+          </div>
+        `;
+        compBodyEl.innerHTML = `<p class="text-xs text-slate-500 py-2">Kıyaslama tablosu için en az 1 yolculuk tamamlayın.</p>`;
+        listEl.innerHTML = `<p class="text-xs text-slate-500 py-2">Kayıt yok.</p>`;
+        return;
+      }
+
+      const latestTrip = trips[0];
+      const bestMs = Math.min(...trips.map(t => t.totalMs));
+      const avgMs = trips.reduce((acc, t) => acc + t.totalMs, 0) / trips.length;
+
+      summaryEl.innerHTML = `
+        <div class="bg-surface border border-borderDark rounded-2xl p-3 text-center">
+          <span class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 block">EN İYİ SÜRE</span>
+          <span class="font-mono text-lg sm:text-xl font-extrabold text-white mt-0.5 block">${formatMMSSPlain(bestMs)}</span>
+        </div>
+        <div class="bg-surface border border-borderDark rounded-2xl p-3 text-center">
+          <span class="text-[10px] font-extrabold uppercase tracking-wider text-amber-400 block">ORTALAMA (${trips.length})</span>
+          <span class="font-mono text-lg sm:text-xl font-extrabold text-white mt-0.5 block">${formatMMSSPlain(avgMs)}</span>
+        </div>
+        <div class="bg-surface border border-borderDark rounded-2xl p-3 text-center">
+          <span class="text-[10px] font-extrabold uppercase tracking-wider text-sky-400 block">SON SÜRÜŞ</span>
+          <span class="font-mono text-lg sm:text-xl font-extrabold text-white mt-0.5 block">${formatMMSSPlain(latestTrip.totalMs)}</span>
+        </div>
+      `;
+
+      const avgs = getRouteSegmentAverages(routeId);
+      const rowsHtml = latestTrip.splits.map((sp, idx) => {
+        if (sp.skipped) {
+          return `
+            <tr class="border-b border-borderDark/60 last:border-0 opacity-60">
+              <td class="py-2.5 pr-2 font-semibold text-slate-400 text-xs">
+                <span class="text-slate-500 font-mono mr-1">${idx + 1}.</span>${escapeHtml(sp.name)}
+              </td>
+              <td colspan="3" class="py-2.5 px-2 text-right text-[11px] font-bold text-amber-400">Atlandı</td>
+            </tr>
+          `;
+        }
+        const key = `${idx}_${sp.name}`;
+        const segAvgMs = avgs.segmentAvgs[key];
+        const diffMs = segAvgMs !== undefined ? (sp.segmentMs - segAvgMs) : null;
+
+        return `
+          <tr class="border-b border-borderDark/60 last:border-0">
+            <td class="py-2.5 pr-2 font-semibold text-slate-200 text-xs">
+              <span class="text-slate-500 font-mono mr-1">${idx + 1}.</span>${escapeHtml(sp.name)}
+            </td>
+            <td class="py-2.5 px-2 font-mono text-xs text-right text-slate-400">${segAvgMs ? formatMMSSPlain(segAvgMs) : '—'}</td>
+            <td class="py-2.5 px-2 font-mono text-xs text-right font-bold text-white">${formatMMSSPlain(sp.segmentMs)}</td>
+            <td class="py-2.5 pl-2 text-right text-xs">${formatDiffBadge(diffMs)}</td>
+          </tr>
+        `;
+      }).join('');
+
+      const totalDiffMs = latestTrip.totalMs - avgMs;
+
+      compBodyEl.innerHTML = `
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-borderDark text-[10px] uppercase tracking-wider text-slate-400">
+              <th class="pb-2">Bölüm / Nokta</th>
+              <th class="pb-2 text-right">Ort.</th>
+              <th class="pb-2 text-right">Son</th>
+              <th class="pb-2 text-right">Fark</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+          <tfoot>
+            <tr class="border-t-2 border-borderDark bg-oled/50">
+              <td class="py-2.5 pr-2 text-xs font-extrabold text-amber-400">TOPLAM</td>
+              <td class="py-2.5 px-2 font-mono text-xs text-right font-bold text-slate-300">${formatMMSSPlain(avgMs)}</td>
+              <td class="py-2.5 px-2 font-mono text-xs text-right font-extrabold text-white">${formatMMSSPlain(latestTrip.totalMs)}</td>
+              <td class="py-2.5 pl-2 text-right text-xs">${formatDiffBadge(totalDiffMs)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      `;
+
+      listEl.innerHTML = trips.map(trip => {
+        const dateObj = new Date(trip.dateISO);
+        const dateStr = dateObj.toLocaleDateString('tr-TR', { day: '2-digit', month: 'short', year: 'numeric' });
+        const timeStr = dateObj.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+        const diffFromAvg = trip.totalMs - avgMs;
+
+        const splitsDetail = trip.splits.map((sp, i) => `
+          <div class="flex items-center justify-between text-xs py-1 text-slate-300">
+            <span class="truncate pr-2">${i + 1}. ${escapeHtml(sp.name)} ${sp.skipped ? '<span class="text-amber-400 text-[10px]">(Atlandı)</span>' : ''}</span>
+            <span class="font-mono shrink-0">
+              ${sp.skipped ? '<span class="text-slate-500">—</span>' : `
+                <span class="text-amber-400 font-semibold">${formatMMSSPlain(sp.segmentMs)}</span>
+                <span class="text-slate-500 mx-1">/</span>
+                <span class="text-slate-400">${formatMMSSPlain(sp.totalMs)}</span>
+              `}
+            </span>
+          </div>
+        `).join('');
+
+        return `
+          <details class="group bg-oled border border-borderDark rounded-2xl overflow-hidden">
+            <summary class="list-none p-3 flex items-center justify-between gap-2 cursor-pointer">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-bold text-white">${dateStr} • ${timeStr}</span>
+                  <span class="px-2 py-0.5 rounded-md bg-surfaceLight text-[10px] font-bold text-slate-300 border border-borderDark">${escapeHtml(trip.tag || 'Normal')}</span>
+                </div>
+                <div class="text-[11px] text-slate-400 mt-0.5">${trip.splits.length} checkpoint</div>
+              </div>
+              <div class="flex items-center gap-2.5">
+                <div class="text-right">
+                  <div class="font-mono text-base font-extrabold text-white">${formatMMSSPlain(trip.totalMs)}</div>
+                  <div class="text-[11px]">${formatDiffBadge(diffFromAvg)}</div>
+                </div>
+                <svg class="w-4 h-4 text-slate-500 group-open:rotate-180 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+              </div>
+            </summary>
+            <div class="px-3 pb-3 pt-2 border-t border-borderDark/70 bg-surface/40">
+              <div class="divide-y divide-borderDark/40 mb-2.5">
+                ${splitsDetail}
+              </div>
+              <div class="flex justify-end">
+                <button onclick="deleteTrip('${trip.id}')" class="px-3 py-1.5 rounded-xl bg-red-950/40 hover:bg-red-900/50 text-red-400 text-xs font-bold transition">
+                  Kaydı Sil
+                </button>
+              </div>
+            </div>
+          </details>
+        `;
+      }).join('');
+    }
+
+    function deleteTrip(tripId) {
+      openConfirmModal(
+        'Yolculuk Kaydını Sil?',
+        'Bu sürüş kaydı kalıcı olarak silinecek ve ortalamalar yeniden hesaplanacak.',
+        () => {
+          appState.history = appState.history.filter(t => t.id !== tripId);
+          saveAllData();
+          renderHistoryView();
+          showToast('Kayıt silindi.', 'info');
+        }
+      );
+    }
+
+    function exportCSV() {
+      if (appState.history.length === 0) {
+        showToast('Dışa aktarılacak kayıt bulunamadı.', 'warning');
+        return;
+      }
+
+      const headers = ['Tarih', 'Saat', 'Rota', 'Etiket', 'Nokta No', 'Checkpoint Adı', 'Geçiş Tipi', 'Ara Süre (sn)', 'Ara Süre (dk:sn)', 'Toplam Süre (sn)', 'Toplam Süre (dk:sn)'];
+      const rows = [headers.join(';')];
+
+      appState.history.forEach(trip => {
+        const d = new Date(trip.dateISO);
+        const dateStr = d.toLocaleDateString('tr-TR');
+        const timeStr = d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+
+        trip.splits.forEach((sp, idx) => {
+          const segSec = (sp.segmentMs / 1000).toFixed(1).replace('.', ',');
+          const totSec = (sp.totalMs / 1000).toFixed(1).replace('.', ',');
+          const row = [
+            dateStr,
+            timeStr,
+            `"${(trip.routeName || '').replace(/"/g, '""')}"`,
+            `"${(trip.tag || '').replace(/"/g, '""')}"`,
+            idx + 1,
+            `"${(sp.name || '').replace(/"/g, '""')}"`,
+            sp.triggerType || 'MANUEL',
+            segSec,
+            formatMMSSPlain(sp.segmentMs),
+            totSec,
+            formatMMSSPlain(sp.totalMs)
+          ];
+          rows.push(row.join(';'));
+        });
+      });
+
+      const csvContent = '\uFEFF' + rows.join('\n');
+      downloadFile(csvContent, `rota_kronometresi_${getTodayStamp()}.csv`, 'text/csv;charset=utf-8;');
+      showToast('CSV dosyası indirildi.', 'success');
+    }
+
+    function exportJSON() {
+      const backupPayload = {
+        app: 'RotaKronometresi',
+        exportedAt: new Date().toISOString(),
+        routes: appState.routes,
+        history: appState.history
+      };
+      const jsonStr = JSON.stringify(backupPayload, null, 2);
+      downloadFile(jsonStr, `rota_kronometresi_yedek_${getTodayStamp()}.json`, 'application/json');
+      showToast('JSON yedeği indirildi.', 'success');
+    }
+
+    function importJSON(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (!parsed || !Array.isArray(parsed.routes) || !Array.isArray(parsed.history)) {
+            throw new Error('Geçersiz yedek formatı');
+          }
+          openConfirmModal(
+            'Yedeği Geri Yükle?',
+            `${parsed.routes.length} rota ve ${parsed.history.length} yolculuk kaydı mevcut verilerin üzerine yazılacak.`,
+            () => {
+              appState.routes = normalizeRoutes(parsed.routes);
+              appState.history = parsed.history;
+              saveAllData();
+              populateRouteSelectors();
+              renderHistoryView();
+              showToast('Yedek başarıyla yüklendi!', 'success');
+            }
+          );
+        } catch (err) {
+          showToast('Yedek dosyası okunamadı. Geçerli bir JSON seçin.', 'error');
+        }
+        event.target.value = '';
+      };
+      reader.readAsText(file);
+    }
+
+    function downloadFile(content, filename, mimeType) {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    function getTodayStamp() {
+      return new Date().toISOString().slice(0, 10);
+    }
+
+    /* ==========================================================================
+       12. UI YARDIMCILARI (TOAST BİLDİRİM & ÖZEL ONAY MODALI)
+       ========================================================================== */
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const colors = {
+        success: 'bg-emerald-950/95 border-emerald-500/60 text-emerald-200',
+        warning: 'bg-amber-950/95 border-amber-500/60 text-amber-200',
+        error: 'bg-red-950/95 border-red-500/60 text-red-200',
+        info: 'bg-slate-900/95 border-slate-600 text-slate-100'
+      };
+
+      const toast = document.createElement('div');
+      toast.className = `px-4 py-3 rounded-2xl border shadow-xl text-xs sm:text-sm font-bold text-center backdrop-blur-md transition-all duration-300 ${colors[type] || colors.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(-8px)';
+        setTimeout(() => toast.remove(), 300);
+      }, 2800);
+    }
+
+    function openConfirmModal(title, message, onConfirm) {
+      const modal = document.getElementById('confirm-modal');
+      document.getElementById('confirm-title').textContent = title;
+      document.getElementById('confirm-message').textContent = message;
+      modal.classList.remove('hidden');
+
+      const cancelBtn = document.getElementById('confirm-cancel');
+      const okBtn = document.getElementById('confirm-ok');
+
+      const cleanup = () => {
+        modal.classList.add('hidden');
+        cancelBtn.onclick = null;
+        okBtn.onclick = null;
+      };
+
+      cancelBtn.onclick = cleanup;
+      okBtn.onclick = () => {
+        cleanup();
+        onConfirm();
+      };
+    }
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.getVoices();
+      window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+    }
+
+    window.addEventListener('DOMContentLoaded', initApp);
+  </script>
+</body>
+</html>
